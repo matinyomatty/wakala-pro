@@ -252,7 +252,7 @@
                 <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 space-y-2">
                     <div class="flex items-center justify-between"><p class="text-sm font-bold text-slate-900">Team accounts</p><button onclick="openAgentModal()" class="h-8 px-3 bg-blue-600 text-white font-bold rounded-lg text-xs">+ Add</button></div>
                     <div id="accounts-list" class="divide-y divide-slate-100"></div>
-                    <p class="text-[11px] text-slate-400">WhatsApp alerts go to Owners/Admins with a phone number and CallMeBot key (tap a person to edit).</p>
+                    <p class="text-[11px] text-slate-400">WhatsApp alerts come from the Keep WhatsApp number and go to every Owner/Admin with a phone number (tap a person to edit).</p>
                 </div>
                 <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 space-y-2">
                     <div class="flex items-center justify-between"><p class="text-sm font-bold text-slate-900">Networks & drawer</p><button onclick="openNetworkModal()" class="h-8 px-3 bg-slate-900 text-white font-bold rounded-lg text-xs">+ Add</button></div>
@@ -260,7 +260,7 @@
                     <p class="text-[11px] text-slate-400">Only Lipa kwa Simu commission counts as daily profit. Record other providers' month-end commission with "Commission In".</p>
                 </div>
                 <div class="bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100">
-                    <div class="w-full flex justify-between items-center p-3.5 text-xs text-slate-400">App version <span>2026.11.17-1</span></div>
+                    <div class="w-full flex justify-between items-center p-3.5 text-xs text-slate-400">App version <span>2026.12.12-1</span></div>
                     <button onclick="openProfileModal()" class="w-full flex justify-between items-center p-3.5 text-sm font-semibold">My profile & PIN <span class="text-slate-400">›</span></button>
                     <button onclick="toggleLang()" class="w-full flex justify-between items-center p-3.5 text-sm font-semibold">Language <span class="text-slate-500 text-xs lang-name">English</span></button>
                     <button onclick="handleLogout()" class="w-full text-left p-3.5 text-sm font-bold text-rose-600">Log out</button>
@@ -486,8 +486,8 @@
                 <select id="edit-user-role" class="w-full h-10 p-2 border border-slate-300 rounded-xl text-xs font-semibold mt-0.5 bg-slate-50"><option value="AGENT">AGENT</option><option value="ADMIN">ADMIN</option><option value="OWNER">OWNER</option></select></div>
             <div><label class="text-[10px] font-bold text-slate-600 uppercase">Branch</label><input type="text" id="edit-user-branch" class="w-full h-10 p-2 border border-slate-300 rounded-xl text-xs font-semibold mt-0.5"></div>
             <div><label class="text-[10px] font-bold text-slate-600 uppercase">WhatsApp phone (e.g. 255712345678)</label><input type="tel" id="edit-user-phone" class="w-full h-10 p-2 border border-slate-300 rounded-xl text-xs font-semibold mt-0.5"></div>
-            <div><label class="text-[10px] font-bold text-slate-600 uppercase">CallMeBot key (for WhatsApp alerts)</label><input type="text" id="edit-user-key" autocomplete="off" class="w-full h-10 p-2 border border-slate-300 rounded-xl text-xs font-semibold mt-0.5">
-                <p class="text-[9px] text-slate-400 mt-0.5">Get a key by sending “I allow callmebot to send me messages” to CallMeBot on WhatsApp from this phone.</p>
+            <div><input type="hidden" id="edit-user-key">
+                <p class="text-[9px] text-slate-400 mt-0.5">Owners and Admins with a phone get WhatsApp alerts and day-closing reports from the Keep number.</p>
                 <button type="button" onclick="sendTestWhatsApp()" class="mt-1.5 h-9 px-3 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg text-xs font-bold">📱 Send test WhatsApp</button></div>
             <div class="flex justify-end gap-2 border-t pt-2.5">
                 <button onclick="closeModal('modal-edit-user')" class="h-10 px-3.5 border border-slate-300 rounded-xl text-xs font-semibold">Cancel</button>
@@ -561,7 +561,7 @@ let isLocking = false;
 // FORCED UPDATES: every phone switches to the newest version by itself.
 // To release: change APP_VERSION here AND "version" in version.json.
 // ===================================================================
-const APP_VERSION = '2026.11.17-1';
+const APP_VERSION = '2026.12.12-1';
 let updatePending = false;
 function appBusy() {
     if (isLocking) return true;
@@ -1332,7 +1332,7 @@ async function doLock() {
         submittedBy: currentUser.name || '',
         submittedById: currentUser.id,
         submittedAt: firebase.firestore.FieldValue.serverTimestamp(),
-        whatsappTo: whatsappRecipients(currentUser).map(x => `${x.name} (${x.phone})`),
+        whatsappTo: whatsappRecipients().map(x => `${x.name} (${x.phone})`),
         appVersion: APP_VERSION
     });
     networks.forEach(n => batch.update(db.collection('networks').doc(n.id), { deposits: null, withdrawals: null, commission: 0, openingFloat: num(n.closingFloat) }));
@@ -1363,7 +1363,7 @@ async function doLock() {
     if (r.profit !== null) msg += `• Profit today: *${fmtSigned(r.profit)}*${Math.round(r.profit) < 0 ? ` ⚠️ ${note}` : ''}\n`;
     msg += `• Volume: ${fmt(r.volume)} (deposits ${fmt(r.deposits)} · withdrawals ${fmt(r.withdrawals)})\n• Expenses paid: ${fmt(r.exp)}\n• Closing total: ${fmt(r.actual)}\n`;
     msg += `\n*Balances*\n` + sortedNetworks().map(n => `• ${n.name}: ${fmt(snapshot[n.code].closing)}`).join('\n');
-    notifyBosses(msg, currentUser);
+    notifyBosses(msg);   // owners and admins only, not the agent
 }
 
 // ---------- Owner ----------
@@ -1449,8 +1449,8 @@ function renderHome(m, o, pending) {
     if (lc && lc.rawDate < shiftDate(today, -1)) {
         alerts.push(`<div class="p-3 rounded-xl border border-amber-200 bg-amber-50 text-sm">📅 No closing since <b>${esc(niceDate(lc.rawDate))}</b></div>`);
     }
-    if (!(currentUser.phone && currentUser.callmebotKey)) {
-        alerts.push(`<button onclick="openEditUserModal('${esc(currentUser.id)}')" class="w-full text-left p-3 rounded-xl border border-slate-200 bg-slate-50 text-sm">📱 Your WhatsApp alerts are off — <b class="text-blue-600">add your CallMeBot key</b></button>`);
+    if (isBoss(currentUser) && !currentUser.phone) {
+        alerts.push(`<button onclick="openEditUserModal('${esc(currentUser.id)}')" class="w-full text-left p-3 rounded-xl border border-slate-200 bg-slate-50 text-sm">📱 Your WhatsApp alerts are off — <b class="text-blue-600">add your phone number</b></button>`);
     }
     $('home-alerts').innerHTML = alerts.length
         ? `<div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2"><p class="text-sm font-bold text-slate-900">Needs attention</p>${alerts.join('')}</div>`
@@ -1578,7 +1578,7 @@ function renderMoney(m, pending) {
 
 function renderSettings() {
     $('accounts-list').innerHTML = accounts.map(a => {
-        const wa = !!(a.phone && a.callmebotKey);
+        const wa = !!(isBoss(a) && a.phone);
         return `<div class="flex items-center gap-3 py-3">
             <button onclick="openEditUserModal('${esc(a.id)}')" class="flex items-center gap-3 flex-1 min-w-0 text-left">
                 <span class="w-9 h-9 rounded-full ${isBoss(a) ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'} flex items-center justify-center font-black shrink-0">${esc(((a.name || '?').trim()[0] || '?').toUpperCase())}</span>
@@ -1625,7 +1625,7 @@ function showClosure(id) {
         html += `<p class="text-sm">Older entry. Fees typed in: ${fmt(s.lipaKwaSimuCommission)} · Expenses ${fmt(s.expenses)} · Money position (old formula) ${fmt(s.moneyPosition)}</p>`;
     }
     if (Array.isArray(s.whatsappTo)) {
-        html += `<p class="text-xs mt-3 ${s.whatsappTo.length ? 'text-slate-500' : 'text-rose-700 font-bold'}">📱 ${s.whatsappTo.length ? 'WhatsApp report sent to: ' + esc(s.whatsappTo.join(', ')) : 'No WhatsApp report was sent: nobody had a phone number + CallMeBot key.'}</p>`;
+        html += `<p class="text-xs mt-3 ${s.whatsappTo.length ? 'text-slate-500' : 'text-rose-700 font-bold'}">📱 ${s.whatsappTo.length ? 'WhatsApp report sent to: ' + esc(s.whatsappTo.join(', ')) : 'No WhatsApp report was sent: no Owner/Admin has a phone number.'}</p>`;
     }
     if ((s.editHistory || []).length) {
         html += `<p class="font-bold text-sm mt-3">Corrections</p>` + s.editHistory.slice().reverse().map(h => `<div class="text-xs py-1.5 border-b border-slate-100"><b>${esc(h.by)}</b> · ${esc(niceDate(String(h.at).slice(0, 10)))}<br>${esc(h.reason)}<br><span class="text-slate-500">Before: closing ${fmt(h.before.closingTotal)}, volume ${fmt(h.before.volume)}, expenses ${fmt(h.before.expenses)}</span></div>`).join('');
@@ -2108,55 +2108,58 @@ function rejectAdjustment(reqId) {
     write(db.collection('updateRequests').doc(reqId).update({ status: 'REJECTED', approvedBy: currentUser.name }));
 }
 
-// ---------- WhatsApp (CallMeBot) ----------
-// Keys are stored on each Owner/Admin's account (not in this public code).
-function sendWhatsAppMessage(phone, apiKey, message) {
-    const url = `https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(phone)}&text=${encodeURIComponent(message)}&apikey=${encodeURIComponent(apiKey)}`;
-    // keepalive lets the request finish even if the agent closes the app right after locking
-    try { fetch(url, { mode: 'no-cors', keepalive: true }).catch(() => { const img = new Image(); img.src = url; }); }
-    catch (e) { const img = new Image(); img.src = url; }
+// ---------- WhatsApp (sent from the Keep WhatsApp number) ----------
+// Reports go to every Owner/Admin with a phone number — never to the agent. No keys needed.
+const WA_SERVER = 'https://keep-whatsapp.flat-violet-e940.workers.dev';
+async function sendWhatsAppMessage(text, to) {
+    const token = await auth.currentUser.getIdToken();
+    const r = await fetch(WA_SERVER + '/wakala/notify', { method: 'POST', keepalive: true,
+        headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(to ? { text, to } : { text }) });
+    const j = await r.json().catch(() => ({ ok: false }));
+    if (!j.ok) throw new Error(j.error || 'send failed');
+    return j;
 }
-function whatsappRecipients(alsoUser) {
+function whatsappRecipients() {
     const out = [], seen = new Set();
     accounts.forEach(a => {
-        if (!(isBoss(a) || (alsoUser && a.id === alsoUser.id))) return;
+        if (!isBoss(a)) return;
         const phone = normalizePhone(a.phone);
-        if (!phone || !a.callmebotKey || seen.has(phone)) return;
+        if (!phone || seen.has(phone)) return;
         seen.add(phone);
-        out.push({ name: a.name || '', phone, key: String(a.callmebotKey).trim() });
+        out.push({ name: a.name || '', phone });
     });
     return out;
 }
-// Reports made while offline are kept on the phone and sent as soon as it is back online.
-const WA_QUEUE_KEY = 'wp_wa_queue';
+// Reports that could not be sent (offline, or the server busy) are kept on the phone and sent later.
+const WA_QUEUE_KEY = 'wp_wa_queue2';
 function waQueue() { try { return JSON.parse(localStorage.getItem(WA_QUEUE_KEY) || '[]'); } catch (e) { return []; } }
-function waSaveQueue(q) { try { localStorage.setItem(WA_QUEUE_KEY, JSON.stringify(q.slice(-50))); } catch (e) {} }
-function flushWhatsAppQueue() {
-    if (!navigator.onLine) return;
-    const q = waQueue();
-    if (!q.length) return;
+function waSaveQueue(q) { try { localStorage.setItem(WA_QUEUE_KEY, JSON.stringify(q.slice(-30))); } catch (e) {} }
+async function flushWhatsAppQueue() {
+    if (!navigator.onLine || !auth.currentUser) return;
+    const q = waQueue(); if (!q.length) return;
     waSaveQueue([]);
-    q.forEach(m => sendWhatsAppMessage(m.phone, m.key, m.text));
+    for (const m of q) { try { await sendWhatsAppMessage(m.text); } catch (e) { waSaveQueue([...waQueue(), m]); } }
 }
 window.addEventListener('online', () => setTimeout(flushWhatsAppQueue, 3000));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(flushWhatsAppQueue, 3000); });
-setTimeout(flushWhatsAppQueue, 5000);
-function notifyBosses(message, alsoUser) {
-    const list = whatsappRecipients(alsoUser);
-    if (!navigator.onLine) {
-        const q = waQueue();
-        list.forEach(r => q.push({ phone: r.phone, key: r.key, text: message + '\n\n(Locked offline — sent when back online)' }));
-        waSaveQueue(q);
-    } else {
-        list.forEach(r => sendWhatsAppMessage(r.phone, r.key, message));
-    }
+setTimeout(flushWhatsAppQueue, 8000);
+function notifyBosses(message) {
+    const list = whatsappRecipients();
+    if (!list.length) return list;
+    const keep = note => { const q = waQueue(); q.push({ text: message + note }); waSaveQueue(q); };
+    if (!navigator.onLine || !auth.currentUser) keep('\n\n(Locked offline — sent when back online)');
+    else sendWhatsAppMessage(message).catch(() => keep(''));
     return list;
 }
-function sendTestWhatsApp() {
-    const phone = normalizePhone($('edit-user-phone').value), key = $('edit-user-key').value.trim();
-    if (!phone || !key) { toast('Enter the phone number and CallMeBot key first.', 'warn'); return; }
-    sendWhatsAppMessage(phone, key, `✅ Wakala Pro test message for ${$('edit-user-name').value.trim() || 'you'} — WhatsApp alerts are working.`);
-    toast(`Test sent to ${phone}. It should arrive within a minute. If not, check the number and key.`);
+async function sendTestWhatsApp() {
+    const phone = normalizePhone($('edit-user-phone').value);
+    if (!phone) { toast('Enter the phone number first.', 'warn'); return; }
+    try {
+        await sendWhatsAppMessage(`✅ Wakala Pro test message for ${$('edit-user-name').value.trim() || 'you'} — WhatsApp alerts are working.`, phone);
+        toast(`Test sent to ${phone}. It should arrive within a minute.`);
+    } catch (e) {
+        toast(e.message === 'not_a_boss_number' ? 'Save this person as Owner/Admin with this number first, then test.' : 'Could not send right now: ' + e.message, 'error');
+    }
 }
 
 // ---------- Networks ----------
@@ -2241,7 +2244,7 @@ function saveUserEditChanges() {
     }
     write(db.collection('accounts').doc(id).update({
         name: $('edit-user-name').value.trim(), role, branch: $('edit-user-branch').value.trim(),
-        phone: normalizePhone($('edit-user-phone').value), callmebotKey: $('edit-user-key').value.trim()
+        phone: normalizePhone($('edit-user-phone').value), callmebotKey: ''   // old CallMeBot keys are no longer used
     }));
     closeModal('modal-edit-user');
 }
@@ -2466,7 +2469,7 @@ function buildAiReply(raw) {
     }
     if (/whatsapp|alert|notification/.test(q)) {
         const bosses = accounts.filter(isBoss);
-        const on = bosses.filter(a => a.phone && a.callmebotKey);
+        const on = bosses.filter(a => a.phone);
         return `📱 **WhatsApp alerts**\n• On: ${on.map(a => a.name).join(', ') || 'nobody'}\n• Off: ${bosses.filter(a => !on.includes(a)).map(a => a.name).join(', ') || 'nobody'}`;
     }
     if (/volume|turnover|miamala|transaction/.test(q)) {
@@ -2481,7 +2484,7 @@ function buildAiReply(raw) {
         if (mm.lossDays.length) tips.push(`• Money went down on ${mm.lossDays.length} day(s) this month — check the explanations in History`);
         if (mm.dailyProfit + mm.legacyProfit < 0) tips.push('• Daily profit this month is negative — expenses or losses are bigger than fees');
         if (new Date().getDate() > 10 && !mm.commissionIn) tips.push('• No provider commission recorded yet this month — add it with "Commission In" when it arrives');
-        const off = accounts.filter(a => isBoss(a) && !(a.phone && a.callmebotKey));
+        const off = accounts.filter(a => isBoss(a) && !a.phone);
         if (off.length) tips.push(`• WhatsApp alerts are off for ${off.map(a => a.name).join(', ')}`);
         const pend = updateRequests.filter(r => r.status === 'PENDING').length;
         if (pend) tips.push(`• ${pend} adjustment request(s) waiting for approval`);
