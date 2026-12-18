@@ -561,7 +561,7 @@ let isLocking = false;
 // FORCED UPDATES: every phone switches to the newest version by itself.
 // To release: change APP_VERSION here AND "version" in version.json.
 // ===================================================================
-const APP_VERSION = '2026.12.12-1';
+const APP_VERSION = '2026.12.19-1';
 let updatePending = false;
 function appBusy() {
     if (isLocking) return true;
@@ -1378,6 +1378,19 @@ function niceDate(d) {
     const dt = new Date(d + 'T12:00:00');
     return isNaN(dt) ? d : dt.toLocaleDateString(LANG === 'sw' ? 'sw-TZ' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 }
+// When a day was closed (the time saved with each closing). Adds the date too when it was closed on a later day, e.g. after midnight.
+function closedAtText(s, full) {
+    const t = s && s.submittedAt;
+    const dt = !t ? null : typeof t.toDate === 'function' ? t.toDate() : t.seconds ? new Date(t.seconds * 1000) : new Date(t);
+    if (!dt || isNaN(dt)) return '';
+    const loc = LANG === 'sw' ? 'sw-TZ' : 'en-GB';
+    const time = dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    const date = dt.toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' });
+    if (full) return LANG === 'sw' ? `${date}, saa ${time}` : `on ${date} at ${time}`;
+    const ymd = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const day = s.rawDate || s.id;
+    return ymd === day ? time : `${time} (${dt.toLocaleDateString(loc, { day: 'numeric', month: 'short' })})`;
+}
 function tile(label, value, cls) {
     return `<div class="bg-slate-50 rounded-xl p-3"><p class="text-[10px] font-bold text-slate-500 uppercase">${label}</p><p class="text-base font-black mt-0.5 ${cls || 'text-slate-900'}">${value}</p></div>`;
 }
@@ -1431,7 +1444,7 @@ function renderHome(m, o, pending) {
             <div><p class="text-slate-400">Profit this month</p><p class="font-black text-sm text-emerald-400">${fmt(monthStats(today.slice(0, 7)).totalProfit)}</p></div>
             <div><p class="text-slate-400">Volume this month</p><p class="font-black text-sm text-sky-300">${fmt(monthStats(today.slice(0, 7)).volume)}</p></div>
         </div>
-        ${lockedToday ? `<p class="text-[11px] text-slate-400 mt-3">Closed by ${esc(lockedToday.submittedBy || '—')}</p>`
+        ${lockedToday ? `<p class="text-[11px] text-slate-400 mt-3">Closed by ${esc(lockedToday.submittedBy || '—')}${closedAtText(lockedToday) ? ' at ' + closedAtText(lockedToday) : ''}</p>`
             : `<button onclick="showTab('close')" class="w-full h-11 mt-3 bg-emerald-500 text-slate-900 font-black rounded-xl text-sm">Close today →</button>`}`;
 
     const alerts = [];
@@ -1516,7 +1529,7 @@ function renderHistory(m) {
             </div>
             <div class="flex items-center justify-between gap-2 mt-1.5 text-xs text-slate-500">
                 <span>Volume <b class="text-blue-700">${fmt(s.volume)}</b> · Closing <b class="text-slate-800">${s.missedDay && !s.balancesKnown ? '—' : isNewFormat(s) ? fmt(s.closingTotal) : fmt(s.moneyPosition) + '*'}</b></span>
-                <span>${esc(s.submittedBy || '')} ›</span>
+                <span>${esc(s.submittedBy || '')}${closedAtText(s) ? ' · ' + closedAtText(s) : ''} ›</span>
             </div>
             ${s.varianceNote ? `<p class="text-xs text-rose-700 mt-1">${esc(s.varianceNote)}</p>` : ''}
         </button>`;
@@ -1603,7 +1616,7 @@ function showClosure(id) {
     if (!s) return;
     $('closure-title').innerText = niceDate(s.rawDate || s.id);
     const L = (a, b, cls) => `<div class="flex justify-between ${cls || ''}"><span>${a}</span><b>${b}</b></div>`;
-    let html = `<p class="text-slate-500">Closed by ${esc(s.submittedBy || '—')}</p>`;
+    let html = `<p class="text-slate-500">Closed by ${esc(s.submittedBy || '—')}${closedAtText(s, true) ? ' ' + closedAtText(s, true) : ''}</p>`;
     if (isNewFormat(s)) {
         const p = dayProfitOf(s);
         html += `<div class="bg-slate-50 border rounded-xl p-3 space-y-1 text-sm">
