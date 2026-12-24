@@ -147,6 +147,7 @@
                     <div class="w-14 h-14 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto text-3xl font-black">✓</div>
                     <h3 class="text-lg font-black text-slate-900" data-i18n="success">Day closed and saved</h3>
                     <p id="agent-success-sub" class="text-slate-500 text-sm max-w-md mx-auto"></p>
+                    <div id="agent-success-detail" class="max-w-md mx-auto"></div>
                 </div>
 
                 <div id="agent-form-container" class="space-y-3">
@@ -260,7 +261,7 @@
                     <p class="text-[11px] text-slate-400">Only Lipa kwa Simu commission counts as daily profit. Record other providers' month-end commission with "Commission In".</p>
                 </div>
                 <div class="bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100">
-                    <div class="w-full flex justify-between items-center p-3.5 text-xs text-slate-400">App version <span>2026.12.12-1</span></div>
+                    <div class="w-full flex justify-between items-center p-3.5 text-xs text-slate-400">App version <span>2026.12.24-2</span></div>
                     <button onclick="openProfileModal()" class="w-full flex justify-between items-center p-3.5 text-sm font-semibold">My profile & PIN <span class="text-slate-400">›</span></button>
                     <button onclick="toggleLang()" class="w-full flex justify-between items-center p-3.5 text-sm font-semibold">Language <span class="text-slate-500 text-xs lang-name">English</span></button>
                     <button onclick="handleLogout()" class="w-full text-left p-3.5 text-sm font-bold text-rose-600">Log out</button>
@@ -561,7 +562,7 @@ let isLocking = false;
 // FORCED UPDATES: every phone switches to the newest version by itself.
 // To release: change APP_VERSION here AND "version" in version.json.
 // ===================================================================
-const APP_VERSION = '2026.12.19-1';
+const APP_VERSION = '2026.12.24-2';
 let updatePending = false;
 function appBusy() {
     if (isLocking) return true;
@@ -612,6 +613,7 @@ const MOVE_TYPES = {
 // ===================================================================
 const I18N = {
   en: {
+    addFloat:'Add float', addCash:'Add cash', closedAt:'Closed', reportSending:'Sending report to the owner…', reportSentOwner:'Report sent to the owner ✓', reportQueuedOwner:'Report will be sent to the owner when the phone is back online', reportNoOwner:'No owner number saved to send the report to', copyTitle:'Day closed', copyBalances:'Balances',
     notUsed:'not used (hidden from closing)', lipaFees:'Lipa fees today', noTxBtn:'No transactions today → fill 0',
     skippedDay:'This day was skipped and a later day ({d}) is already closed, so it can\'t be closed here. The Owner can add it as a missed day (History or the button below).',
     movesChanged:'New owner money in/out was found. Check the review again, then lock.',
@@ -646,6 +648,7 @@ const I18N = {
     reloginNeeded:'For security, log out and log back in, then try again.', saveFailed:'Could not save: ', expAdded:'Expense added'
   },
   sw: {
+    addFloat:'Ongeza float', addCash:'Ongeza pesa taslimu', closedAt:'Imefungwa', reportSending:'Inatuma ripoti kwa mmiliki…', reportSentOwner:'Ripoti imetumwa kwa mmiliki ✓', reportQueuedOwner:'Ripoti itatumwa kwa mmiliki mtandao ukirudi', reportNoOwner:'Hakuna namba ya mmiliki ya kutuma ripoti', copyTitle:'Siku imefungwa', copyBalances:'Salio',
     notUsed:'haitumiki (imefichwa)', lipaFees:'Ada za Lipa leo', noTxBtn:'Hakuna miamala leo → weka 0',
     skippedDay:'Siku hii iliachwa na siku ya baadaye ({d}) imeshafungwa, hivyo haiwezi kufungwa hapa. Mmiliki anaweza kuiongeza kama siku iliyosahaulika (History).',
     movesChanged:'Kuna pesa mpya za mmiliki zimeongezwa. Hakiki tena kisha funga.',
@@ -1362,8 +1365,25 @@ async function doLock() {
     let msg = `📊 *WAKALA PRO – DAILY CLOSING*\n📅 ${d}\n👤 ${currentUser.name || ''}\n\n`;
     if (r.profit !== null) msg += `• Profit today: *${fmtSigned(r.profit)}*${Math.round(r.profit) < 0 ? ` ⚠️ ${note}` : ''}\n`;
     msg += `• Volume: ${fmt(r.volume)} (deposits ${fmt(r.deposits)} · withdrawals ${fmt(r.withdrawals)})\n• Expenses paid: ${fmt(r.exp)}\n• Closing total: ${fmt(r.actual)}\n`;
-    msg += `\n*Balances*\n` + sortedNetworks().map(n => `• ${n.name}: ${fmt(snapshot[n.code].closing)}`).join('\n');
-    notifyBosses(msg);   // owners and admins only, not the agent
+    const closedLabel = timeLabel(new Date());
+    const nets = sortedNetworks().filter(n => !n.inactive);
+    msg += `\n*Balances*\n` + nets.map(n => { const a = floatAdvice(n, snapshot[n.code].closing); return `• ${n.name}: ${fmt(snapshot[n.code].closing)}${a.low ? ' ⚠️ ' + a.text : ''}`; }).join('\n');
+    msg += `\n\n🕒 Closed: ${closedLabel}`;
+    const lines = nets.map(n => { const a = floatAdvice(n, snapshot[n.code].closing); return { name: n.name, bal: snapshot[n.code].closing, ...a }; });
+    $('agent-success-detail').innerHTML = `<div class="text-left bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1 text-sm mt-2">
+        <p class="text-xs text-slate-500">🕒 ${esc(t('closedAt'))}: <b>${esc(closedLabel)}</b></p>
+        ${lines.map(l => `<div class="flex justify-between gap-2"><span>${esc(l.name)}</span><span class="text-right"><b>${fmt(l.bal)}</b>${l.low ? `<br><span class="text-[11px] text-rose-600 font-bold">⚠️ ${esc(l.text)}</span>` : ''}</span></div>`).join('')}
+        <p id="agent-report-status" class="text-xs text-slate-500 pt-1">${esc(t('reportSending'))}</p></div>`;
+    notifyBosses(msg).then(status => {   // owners and admins get the full report
+        const st = status === 'sent' ? t('reportSentOwner') : status === 'queued' ? t('reportQueuedOwner') : t('reportNoOwner');
+        const el = $('agent-report-status'); if (el) el.innerText = st;
+        if (!isBoss(currentUser)) {   // the agent gets a confirmation copy: balances and where to add float
+            const copy = `✅ *${t('copyTitle')} — ${niceDate(d)}*\n👤 ${currentUser.name || ''}\n\n*${t('copyBalances')}*\n`
+                + lines.map(l => `• ${l.name}: ${fmt(l.bal)}${l.low ? ' ⚠️ ' + l.text : (l.text ? ' ✅' : '')}`).join('\n')
+                + `\n\n📨 ${st}\n🕒 ${t('closedAt')}: ${closedLabel}`;
+            sendSelfCopy(copy);
+        }
+    });
 }
 
 // ---------- Owner ----------
@@ -2124,10 +2144,10 @@ function rejectAdjustment(reqId) {
 // ---------- WhatsApp (sent from the Keep WhatsApp number) ----------
 // Reports go to every Owner/Admin with a phone number — never to the agent. No keys needed.
 const WA_SERVER = 'https://keep-whatsapp.flat-violet-e940.workers.dev';
-async function sendWhatsAppMessage(text, to) {
+async function sendWhatsAppMessage(text, to, self) {
     const token = await auth.currentUser.getIdToken();
     const r = await fetch(WA_SERVER + '/wakala/notify', { method: 'POST', keepalive: true,
-        headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(to ? { text, to } : { text }) });
+        headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(self ? { text, self: true } : to ? { text, to } : { text }) });
     const j = await r.json().catch(() => ({ ok: false }));
     if (!j.ok) throw new Error(j.error || 'send failed');
     return j;
@@ -2151,18 +2171,45 @@ async function flushWhatsAppQueue() {
     if (!navigator.onLine || !auth.currentUser) return;
     const q = waQueue(); if (!q.length) return;
     waSaveQueue([]);
-    for (const m of q) { try { await sendWhatsAppMessage(m.text); } catch (e) { waSaveQueue([...waQueue(), m]); } }
+    for (const m of q) {
+        const text = m.queuedAt ? `${m.text}\n📤 Sent: ${timeLabel(new Date())}` : m.text;
+        if (m.self && !(await waSelfSupported())) continue;
+        try { await sendWhatsAppMessage(text, null, m.self); } catch (e) { waSaveQueue([...waQueue(), m]); }
+    }
 }
 window.addEventListener('online', () => setTimeout(flushWhatsAppQueue, 3000));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(flushWhatsAppQueue, 3000); });
 setTimeout(flushWhatsAppQueue, 8000);
+function timeLabel(d) {
+    return d.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+function waKeep(text, self) { const q = waQueue(); q.push({ text, self: !!self, queuedAt: Date.now() }); waSaveQueue(q); }
+// Returns a promise: 'sent' when the report went to the owners/admins, 'queued' when it will go once online, 'none' if nobody to send to.
 function notifyBosses(message) {
     const list = whatsappRecipients();
-    if (!list.length) return list;
-    const keep = note => { const q = waQueue(); q.push({ text: message + note }); waSaveQueue(q); };
-    if (!navigator.onLine || !auth.currentUser) keep('\n\n(Locked offline — sent when back online)');
-    else sendWhatsAppMessage(message).catch(() => keep(''));
-    return list;
+    if (!list.length) return Promise.resolve('none');
+    if (!navigator.onLine || !auth.currentUser) { waKeep(message + '\n\n(Locked offline — sent when back online)'); return Promise.resolve('queued'); }
+    return sendWhatsAppMessage(message).then(() => 'sent').catch(() => { waKeep(message); return 'queued'; });
+}
+// The agent's own copy (balances + where to add float), from Keep's number to their registered phone.
+// Only once the Keep server says it supports the agent's own copy (older server would send it to the owners instead).
+let waSelfOk = null;
+async function waSelfSupported() {
+    if (waSelfOk === true) return true;
+    try { const j = await (await fetch(WA_SERVER + '/health', { cache: 'no-store' })).json(); waSelfOk = !!j.wakalaSelf; } catch (e) { return false; }
+    return waSelfOk;
+}
+async function sendSelfCopy(text) {
+    if (!normalizePhone(currentUser.phone)) return;
+    if (navigator.onLine && !(await waSelfSupported())) return;
+    if (!navigator.onLine || !auth.currentUser) { waKeep(text, true); return; }
+    sendWhatsAppMessage(text, null, true).catch(e => { if (e.message !== 'no_own_number') waKeep(text, true); });
+}
+function floatAdvice(n, closing) {
+    const min = num(n.minFloat);
+    if (n.inactive || !min) return { low: false, text: '' };
+    if (closing < min) return { low: true, text: (n.code === DRAWER_CODE ? t('addCash') : t('addFloat')) + ` (min ${fmt(min)})` };
+    return { low: false, text: 'OK' };
 }
 async function sendTestWhatsApp() {
     const phone = normalizePhone($('edit-user-phone').value);
