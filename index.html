@@ -261,7 +261,7 @@
                     <p class="text-[11px] text-slate-400">Only Lipa kwa Simu commission counts as daily profit. Record other providers' month-end commission with "Commission In".</p>
                 </div>
                 <div class="bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100">
-                    <div class="w-full flex justify-between items-center p-3.5 text-xs text-slate-400">App version <span>2026.12.24-1</span></div>
+                    <div class="w-full flex justify-between items-center p-3.5 text-xs text-slate-400">App version <span>2026.12.24-2</span></div>
                     <button onclick="openProfileModal()" class="w-full flex justify-between items-center p-3.5 text-sm font-semibold">My profile & PIN <span class="text-slate-400">›</span></button>
                     <button onclick="toggleLang()" class="w-full flex justify-between items-center p-3.5 text-sm font-semibold">Language <span class="text-slate-500 text-xs lang-name">English</span></button>
                     <button onclick="handleLogout()" class="w-full text-left p-3.5 text-sm font-bold text-rose-600">Log out</button>
@@ -562,7 +562,7 @@ let isLocking = false;
 // FORCED UPDATES: every phone switches to the newest version by itself.
 // To release: change APP_VERSION here AND "version" in version.json.
 // ===================================================================
-const APP_VERSION = '2026.12.24-1';
+const APP_VERSION = '2026.12.24-2';
 let updatePending = false;
 function appBusy() {
     if (isLocking) return true;
@@ -2173,6 +2173,7 @@ async function flushWhatsAppQueue() {
     waSaveQueue([]);
     for (const m of q) {
         const text = m.queuedAt ? `${m.text}\n📤 Sent: ${timeLabel(new Date())}` : m.text;
+        if (m.self && !(await waSelfSupported())) continue;
         try { await sendWhatsAppMessage(text, null, m.self); } catch (e) { waSaveQueue([...waQueue(), m]); }
     }
 }
@@ -2191,8 +2192,16 @@ function notifyBosses(message) {
     return sendWhatsAppMessage(message).then(() => 'sent').catch(() => { waKeep(message); return 'queued'; });
 }
 // The agent's own copy (balances + where to add float), from Keep's number to their registered phone.
-function sendSelfCopy(text) {
+// Only once the Keep server says it supports the agent's own copy (older server would send it to the owners instead).
+let waSelfOk = null;
+async function waSelfSupported() {
+    if (waSelfOk === true) return true;
+    try { const j = await (await fetch(WA_SERVER + '/health', { cache: 'no-store' })).json(); waSelfOk = !!j.wakalaSelf; } catch (e) { return false; }
+    return waSelfOk;
+}
+async function sendSelfCopy(text) {
     if (!normalizePhone(currentUser.phone)) return;
+    if (navigator.onLine && !(await waSelfSupported())) return;
     if (!navigator.onLine || !auth.currentUser) { waKeep(text, true); return; }
     sendWhatsAppMessage(text, null, true).catch(e => { if (e.message !== 'no_own_number') waKeep(text, true); });
 }
