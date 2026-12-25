@@ -261,7 +261,7 @@
                     <p class="text-[11px] text-slate-400">Only Lipa kwa Simu commission counts as daily profit. Record other providers' month-end commission with "Commission In".</p>
                 </div>
                 <div class="bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100">
-                    <div class="w-full flex justify-between items-center p-3.5 text-xs text-slate-400">App version <span>2026.12.24-2</span></div>
+                    <div class="w-full flex justify-between items-center p-3.5 text-xs text-slate-400">App version <span>2026.12.25-1</span></div>
                     <button onclick="openProfileModal()" class="w-full flex justify-between items-center p-3.5 text-sm font-semibold">My profile & PIN <span class="text-slate-400">›</span></button>
                     <button onclick="toggleLang()" class="w-full flex justify-between items-center p-3.5 text-sm font-semibold">Language <span class="text-slate-500 text-xs lang-name">English</span></button>
                     <button onclick="handleLogout()" class="w-full text-left p-3.5 text-sm font-bold text-rose-600">Log out</button>
@@ -562,7 +562,7 @@ let isLocking = false;
 // FORCED UPDATES: every phone switches to the newest version by itself.
 // To release: change APP_VERSION here AND "version" in version.json.
 // ===================================================================
-const APP_VERSION = '2026.12.24-2';
+const APP_VERSION = '2026.12.25-1';
 let updatePending = false;
 function appBusy() {
     if (isLocking) return true;
@@ -613,6 +613,7 @@ const MOVE_TYPES = {
 // ===================================================================
 const I18N = {
   en: {
+    closingRestored:'closing saved again after a network problem',
     addFloat:'Add float', addCash:'Add cash', closedAt:'Closed', reportSending:'Sending report to the owner…', reportSentOwner:'Report sent to the owner ✓', reportQueuedOwner:'Report will be sent to the owner when the phone is back online', reportNoOwner:'No owner number saved to send the report to', copyTitle:'Day closed', copyBalances:'Balances',
     notUsed:'not used (hidden from closing)', lipaFees:'Lipa fees today', noTxBtn:'No transactions today → fill 0',
     skippedDay:'This day was skipped and a later day ({d}) is already closed, so it can\'t be closed here. The Owner can add it as a missed day (History or the button below).',
@@ -648,6 +649,7 @@ const I18N = {
     reloginNeeded:'For security, log out and log back in, then try again.', saveFailed:'Could not save: ', expAdded:'Expense added'
   },
   sw: {
+    closingRestored:'ufungaji umehifadhiwa tena baada ya tatizo la mtandao',
     addFloat:'Ongeza float', addCash:'Ongeza pesa taslimu', closedAt:'Imefungwa', reportSending:'Inatuma ripoti kwa mmiliki…', reportSentOwner:'Ripoti imetumwa kwa mmiliki ✓', reportQueuedOwner:'Ripoti itatumwa kwa mmiliki mtandao ukirudi', reportNoOwner:'Hakuna namba ya mmiliki ya kutuma ripoti', copyTitle:'Siku imefungwa', copyBalances:'Salio',
     notUsed:'haitumiki (imefichwa)', lipaFees:'Ada za Lipa leo', noTxBtn:'Hakuna miamala leo → weka 0',
     skippedDay:'Siku hii iliachwa na siku ya baadaye ({d}) imeshafungwa, hivyo haiwezi kufungwa hapa. Mmiliki anaweza kuiongeza kama siku iliyosahaulika (History).',
@@ -932,6 +934,7 @@ function attachRealtimeListeners() {
         historicalLogs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         historicalLogs.sort((a, b) => (b.rawDate || '').localeCompare(a.rawDate || ''));
         renderAll();
+        if (!snap.metadata || !snap.metadata.fromCache) pendingClose.check();
     });
     on('updateRequests', snap => {
         updateRequests = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -1312,7 +1315,7 @@ async function doLock() {
     const open = openMoves();
 
     const batch = db.batch();
-    batch.set(db.collection('dailySummaries').doc(d), {
+    const summary = {
         version: 3,
         rawDate: d,
         volume: r.volume,
@@ -1337,7 +1340,9 @@ async function doLock() {
         submittedAt: firebase.firestore.FieldValue.serverTimestamp(),
         whatsappTo: whatsappRecipients().map(x => `${x.name} (${x.phone})`),
         appVersion: APP_VERSION
-    });
+    };
+    batch.set(db.collection('dailySummaries').doc(d), summary);
+    pendingClose.save(d, summary);
     networks.forEach(n => batch.update(db.collection('networks').doc(n.id), { deposits: null, withdrawals: null, commission: 0, openingFloat: num(n.closingFloat) }));
     expenses.forEach(e => batch.delete(db.collection('expenses').doc(e.id)));
     open.forEach(m => batch.update(db.collection('capitalLedger').doc(m.id), { closedIn: d }));
@@ -1348,9 +1353,10 @@ async function doLock() {
         const res = await withTimeout(commit, 10000);
         if (res === TIMEOUT) {
             offline = true;
-            commit.catch(e => toast(t('saveFailed') + (e.code || e.message), 'error'));
-        }
+            commit.then(() => pendingClose.clear(d)).catch(e => { toast(t('saveFailed') + (e.code || e.message), 'error'); pendingClose.check(); });
+        } else pendingClose.clear(d);
     } catch (e) {
+        pendingClose.clear(d);
         $('confirm-error').innerText = t('saveFailed') + (e.code || e.message);
         $('confirm-error').classList.remove('hidden');
         isLocking = false; btn.disabled = false; btn.innerText = t('confirmLock');
@@ -2167,6 +2173,46 @@ function whatsappRecipients() {
 const WA_QUEUE_KEY = 'wp_wa_queue2';
 function waQueue() { try { return JSON.parse(localStorage.getItem(WA_QUEUE_KEY) || '[]'); } catch (e) { return []; } }
 function waSaveQueue(q) { try { localStorage.setItem(WA_QUEUE_KEY, JSON.stringify(q.slice(-30))); } catch (e) {} }
+// Safety net: a closing saved on a phone with bad network can later be refused by the database.
+// The phone keeps a copy until the database confirms it; if the day is still missing, it saves
+// the day again, and if that fails too it alerts the owners on WhatsApp.
+const pendingClose = {
+    key: 'wp_pending_close',
+    all() { try { return JSON.parse(localStorage.getItem(this.key) || '{}'); } catch (e) { return {}; } },
+    put(o) { try { localStorage.setItem(this.key, JSON.stringify(o)); } catch (e) {} },
+    save(d, summary) { const o = this.all(); o[d] = { summary: { ...summary, submittedAt: null }, at: Date.now(), uid: currentUser.id }; this.put(o); },
+    clear(d) { const o = this.all(); delete o[d]; this.put(o); },
+    busy: false,
+    async check() {
+        if (this.busy || !currentUser || !navigator.onLine) return;
+        const o = this.all(); const dates = Object.keys(o).filter(d => o[d].uid === currentUser.id);
+        if (!dates.length) return;
+        this.busy = true;
+        try {
+            for (const d of dates) {
+                if (Date.now() - o[d].at < 15000) continue;   // still saving normally
+                const onServer = async () => { const doc = await withTimeout(db.collection('dailySummaries').doc(d).get({ source: 'server' }), 8000); return doc === TIMEOUT ? null : doc.exists; };
+                let exists; try { exists = await onServer(); } catch (e) { continue; }
+                if (exists === null) continue;
+                if (exists) { this.clear(d); continue; }
+                try {
+                    const r = await withTimeout(db.collection('dailySummaries').doc(d).set({ ...o[d].summary, submittedAt: firebase.firestore.FieldValue.serverTimestamp(), restoredFromPhone: true }), 10000);
+                    if (r === TIMEOUT) continue;
+                    this.clear(d); toast(`${niceDate(d)}: ${t('closingRestored')}`, 'success');
+                } catch (e) {
+                    try { if (await onServer()) { this.clear(d); continue; } } catch (x) {}
+                    if (!o[d].alerted) {
+                        notifyBosses(`⚠️ *WAKALA PRO*\nThe closing of ${d} by ${currentUser.name || ''} was sent on WhatsApp but was NOT saved in the app (${e.code || e.message}). Please add it as a missed day from the report.`);
+                        const n = this.all(); if (n[d]) { n[d].alerted = true; this.put(n); }
+                    }
+                    toast(t('saveFailed') + (e.code || e.message), 'error');
+                }
+            }
+        } finally { this.busy = false; }
+    }
+};
+window.addEventListener('online', () => setTimeout(() => pendingClose.check(), 3000));
+
 async function flushWhatsAppQueue() {
     if (!navigator.onLine || !auth.currentUser) return;
     const q = waQueue(); if (!q.length) return;
